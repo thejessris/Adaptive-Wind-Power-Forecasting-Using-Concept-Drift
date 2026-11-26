@@ -1,224 +1,189 @@
-# Adaptive Wind Power Forecasting Using Heteroscedastic Error Calibration and Concept Drift Detection
+# Adaptive Wind Power Forecasting Using Concept Drift Detection
 
-**Team B14 — Panimalar Engineering College, Chennai**
+**Authors:**
+- **Dr. G. Suresh** (`drsureshkec@gmail.com`)
+- **Dr. B. Prabha** (`jemi.prabha@gmail.com`)
+- **M. Ezhilvendhan** (`vendan7@gmail.com`)
+- **Thejessri S** (`thejessris@gmail.com`)
+- **Thanya B** (`thanya.aiml@gmail.com`)
 
-### Authors
-1. **Dr. G. Suresh** (`drsureshkec@gmail.com`) — *Head of Department, Dept. of Artificial Intelligence & Machine Learning, Panimalar Engineering College, Chennai, Tamil Nadu, India*
-2. **Dr. Prabha B** (`jemi.prabha@gmail.com`) — *Project Coordinator, Dept. of Artificial Intelligence & Machine Learning, Panimalar Engineering College, Chennai, Tamil Nadu, India*
-3. **M. Ezhilvendhan** (`vendan7@gmail.com`) — *Project Supervisor, Dept. of Artificial Intelligence & Machine Learning, Panimalar Engineering College, Chennai, Tamil Nadu, India*
-4. **Thejessri S** (`thejessris@gmail.com`) [Reg No: 211423247229] — *Student Candidate, Dept. of Artificial Intelligence & Machine Learning, Panimalar Engineering College, Chennai, Tamil Nadu, India*
-5. **Thanya B** (`thanya.aiml@gmail.com`) [Reg No: 211423247227] — *Student Candidate, Dept. of Artificial Intelligence & Machine Learning, Panimalar Engineering College, Chennai, Tamil Nadu, India*
+*Department of Artificial Intelligence & Machine Learning, Panimalar Engineering College, Chennai, Tamil Nadu, India*
 
 ---
 
-### Abstract
-*Industrial integration of utility-scale wind power into wholesale electrical grids necessitates highly reliable ultra-short-term forecasting to minimize operational spinning reserves, imbalance surcharges, and curtailment risks. However, wind turbine telemetry is non-stationary: seasonal atmospheric transitions, blade surface erosion, mechanical gearbox degradation, and aerodynamic wake interactions induce severe physical concept drift over operational lifecycles. Prevailing machine learning forecasters deployed in supervisory control and data acquisition (SCADA) infrastructures operate under a static stationarity assumption, leading to silent catastrophic performance collapse post-drift. Conversely, blind periodic retraining consumes unnecessary computational energy and risks overfitting transient meteorological anomalies. In this paper, we formulate a self-healing, closed-loop adaptive wind power forecasting framework combining Histogram Gradient Boosted Regression (HistGradientBoosting) with dual-channel concept drift detection. To overcome high false alarm rates caused by the inherent cubic heteroscedasticity of wind power curves, we introduce a scale-free 6-quantile error calibration mechanism that decouples benign wind gust volatility from structural aerodynamic degradation. An online Page-Hinkley cumulative sum test monitors standardized residuals and triggers autonomous model retraining using a 672-hour sliding window, exponential sample weighting decay, and a 48-hour cooldown lockout. Evaluated on a 106-week continuous SCADA horizon across 10 random seeds, the proposed adaptive framework achieves a 75.0% Mean Absolute Error (MAE) reduction over static models (35.03 kW vs. 139.98 kW, $p = 3.0 \times 10^{-13}$) and cuts retraining cycles by 4.9× compared to weekly periodic retraining (79.5% compute energy reduction), maintaining zero false alarms during stationary regimes.*
+## Abstract
+Reliable integration of utility-scale wind power into electrical grids requires accurate short-term forecasting to minimize spinning reserve costs, imbalance penalties, and curtailment risks. However, operational SCADA streams are non-stationary: seasonal atmospheric transitions, blade surface degradation, wake interactions, and mechanical wear induce significant concept drift over operational turbine lifecycles. Conventional machine learning forecasters operate under a static stationarity assumption, resulting in severe performance collapse post-drift. Conversely, blind periodic retraining consumes unnecessary computational energy and risks overfitting transient weather anomalies. This paper presents an evidence-driven, adaptive wind power forecasting framework combining a Histogram Gradient Boosted Decision Tree (HistGradientBoosting) with dual-channel concept drift detection. The system tracks prediction residuals via an online Page-Hinkley cumulative sum test and an ADWIN detector, triggering autonomous model retraining over a 2,500-hour sliding window with a 336-hour cooldown lockout. In parallel, advisory input drift monitoring utilizes two-sample Kolmogorov-Smirnov (KS) tests and Population Stability Index (PSI). Evaluated across a comprehensive 2-year simulation horizon (17,520 hours) encompassing abrupt, gradual, sector-specific, and virtual drift events, the proposed Page-Hinkley adaptive framework reduces Mean Absolute Error (MAE) from 114.7 kW (static baseline) to 79.3 kW (a 30.9% improvement), capturing 94% of the accuracy gain achieved by weekly retraining while cutting retraining invocations by 78% (5.8 vs. 26 updates). The architecture is implemented in a production-grade FastAPI SCADA platform providing real-time telemetry, automated hot-swapping, and drift audit trails.
 
-**Index Terms** — *Wind power forecasting, concept drift detection, Page-Hinkley test, heteroscedastic error calibration, HistGradientBoosting, SCADA telemetry, adaptive learning, renewable energy integration.*
+**Keywords:** Wind power forecasting, concept drift detection, Page-Hinkley test, HistGradientBoosting, ADWIN, Kolmogorov-Smirnov test, SCADA telemetry, adaptive learning.
 
 ---
 
 ## I. Introduction
-Renewable energy generation has emerged as a cornerstone of the global transition toward decarbonized electrical grids [1]. Among renewable modalities, wind energy represents one of the fastest-growing sources of utility-scale power. However, large-scale integration of wind power into wholesale electricity markets imposes stringent operational challenges on transmission system operators (TSOs) [2]. The fundamental physics governing aerodynamic power conversion creates severe volatility: kinetic wind power scales cubically with velocity. Consequently, an innocuous 10% forecast error in wind speed amplifies into a ~33% discrepancy in generated electrical power.
+Wind energy generation represents one of the most vital clean energy resources driving the decarbonization of modern power grids. However, integrating large-scale wind power into wholesale electrical markets introduces substantial operational challenges for transmission system operators (TSOs). The fundamental physics of aerodynamic power conversion dictates that kinetic power varies with the cube of wind velocity: a modest 10% discrepancy in wind speed forecasts amplifies into an approximate 33% discrepancy in electrical power output.
 
-In commercial grid dispatch, unexpected imbalances between day-ahead scheduled power and real-time generation incur severe financial penalties and require spinning fossil-fuel reserve plants to ramp dynamically [3]. Accurate ultra-short-term (1-hour-ahead) forecasting is therefore critical for economic dispatch, grid stability, and optimal battery energy storage scheduling [4].
+In commercial grid dispatch, unexpected imbalances between day-ahead scheduled power and actual real-time generation incur severe financial penalties and force grid operators to activate expensive, carbon-intensive spinning reserves. Reliable ultra-short-term (1-hour-ahead) forecasting is therefore indispensable for economic dispatch, grid frequency stability, and battery energy storage management.
 
-Most prevailing machine learning forecasters in industrial SCADA systems are deployed under an implicit assumption of stationarity: a regression model is trained offline on historical data and left fixed in production indefinitely. However, real-world wind turbine operations are inherently non-stationary [5]. Over time, turbine operating characteristics deviate from historical baselines due to physical *concept drift* [6], which manifests through two mechanisms:
-- **Real Drift**: The target conditional distribution $P(y \mid \mathbf{x})$ changes. Physical blade wear, leading-edge erosion, and wake shadowing cause a 10%–15% power deficit for the exact same wind speed.
-- **Virtual Drift**: The input covariate distribution $P(\mathbf{x})$ changes due to seasonal meteorological cycles or anemometer recalibration.
+Most prevailing machine learning forecasters in industrial SCADA systems are deployed under a static stationarity assumption: models are trained once on historical data and left unchanged in production. However, real-world wind turbine operations are inherently non-stationary. Over time, turbine operational characteristics deviate from historical baselines due to *concept drift*, which manifests through two primary modes:
+- **Real Concept Drift:** A shift in the posterior distribution $P(y|\mathbf{x})$. Physical blade leading-edge erosion, aerodynamic fouling, or curtailment derating reduces electrical power output for identical wind velocities.
+- **Virtual Drift:** A shift in the input covariate distribution $P(\mathbf{x})$ without altering $P(y|\mathbf{x})$, typically caused by seasonal meteorological shifts or anemometer recalibrations.
 
-When real concept drift occurs, static models experience silent catastrophic failure: the model continues predicting historical power levels, producing persistent over-prediction errors that jeopardize grid balance. Conversely, common industry workarounds that retrain models on a fixed calendar schedule (e.g., weekly retraining) suffer from two severe drawbacks: they waste immense computational energy updating models during stationary conditions, and they risk overfitting transient weather anomalies. What is urgently needed is an *evidence-driven, self-healing forecasting system* that continuously audits prediction residuals and triggers adaptation only when statistical proof of concept drift emerges.
+When real concept drift occurs, static forecasting models experience silent catastrophic failure: predictions remain calibrated to historical conditions, yielding persistent over-prediction errors that jeopardize grid balance. Conversely, common operational workarounds that retrain models on a fixed calendar schedule (e.g., weekly) suffer from severe inefficiency: they waste computational power during stationary regimes and risk overfitting transient weather fluctuations. An evidence-driven, self-healing forecasting framework is therefore essential to detect drift statistically and trigger adaptation only when needed.
 
-### Key Contributions
-1. We formulate a closed-loop adaptive forecasting framework combining Histogram Gradient Boosted Regressor (HistGradientBoosting) with dual-channel concept drift detection.
-2. We introduce a 6-quantile heteroscedastic error calibration mechanism that decouples natural wind speed variance from structural drift, eliminating false alarms during gust events.
-3. We implement an evidence-driven adaptive retraining controller employing a 672-hour sliding window, 0.08× sample weighting decay, and a 48-hour cooldown lockout.
-4. We validate the framework on a 106-week continuous SCADA horizon across 10 random seeds, demonstrating a 75.0% MAE reduction over static models and 4.9× compute reduction over weekly retraining.
-5. We develop an interactive industrial SCADA web platform providing real-time telemetry, model hot-swapping, and drift audit trails.
+### Primary Contributions
+1. Formulation of an adaptive wind power forecasting framework combining HistGradientBoosting with dual-channel concept drift detection.
+2. Implementation of sequential change-point detection using Page-Hinkley and ADWIN algorithms on forecast residuals, complemented by advisory KS/PSI testing.
+3. Development of an evidence-driven retraining controller utilizing a 2,500-hour sliding window and a 336-hour cooldown lockout.
+4. Validation over a comprehensive 2-year simulation horizon (17,520 hours) demonstrating that Page-Hinkley adaptive retraining recovers 94% of weekly retraining accuracy gains while reducing compute overhead by 78%.
+5. Deployment of an end-to-end FastAPI SCADA platform supporting live streaming telemetry, model hot-swapping, and audit trails.
 
 ---
 
 ## II. Related Work
-### A. Machine Learning for Wind Power Forecasting
-Wind power forecasting techniques have evolved from classical persistence and autoregressive integrated moving average (ARIMA) formulations to sophisticated supervised learning algorithms [7]. Ensemble decision trees, particularly Random Forest [8] and gradient boosting frameworks such as XGBoost [9] and LightGBM [10], have demonstrated state-of-the-art accuracy on tabular SCADA telemetry. Their non-parametric tree partitioning captures the abrupt non-linear transitions between cut-in, rated, and cut-out turbine operating states without requiring explicit aerodynamic equations. In recent years, deep learning architectures—including bidirectional LSTM networks, Temporal Convolutional Networks (TCN), and Spatio-Temporal Transformers [11]—have been investigated for multi-step wind power prediction. However, as noted by Zhang et al. [12], deep architectures incur substantial computational training latency and high memory footprints, rendering them impractical for autonomous real-time retraining on edge SCADA industrial programmable automation controllers.
+Wind power forecasting techniques have progressed from physical numerical weather prediction (NWP) downscaling to statistical time-series and supervised machine learning architectures. Ensemble decision trees, including Random Forests and gradient boosted trees such as LightGBM and XGBoost, have demonstrated state-of-the-art predictive performance on SCADA datasets. Their non-parametric recursive splitting accurately maps the sharp transitions between cut-in, rated, and cut-out operating regimes without requiring detailed aerodynamic equations.
 
-### B. Concept Drift in Streaming Energy Systems
-Concept drift detection in streaming data has been extensively studied using statistical process control methods [13]. Algorithms such as the Cumulative Sum (CUSUM) test [14], Adaptive Windowing (ADWIN) [15], and the Page-Hinkley test [16] track running error sequences to detect parameter distribution changes. However, standard implementations of these detectors assume homoscedastic residual distributions—i.e., that baseline prediction error variance remains constant across the entire feature space. In wind turbine forecasting, this assumption is completely violated: aerodynamic power variance expands dramatically at near-rated wind velocities (8–14 m/s). Consequently, uncalibrated drift detectors suffer from high false alarm rates during storm gusts, triggering unnecessary and costly model retraining.
-
-Few published works address concept drift specifically tailored to wind farm aerodynamics. He et al. [17] proposed periodic sliding-window retraining but did not incorporate statistical change-point detection. Liu et al. [18] examined covariate shift using the Kolmogorov-Smirnov test on input features alone; however, input distribution changes (virtual drift) often occur without degrading the target mapping $P(y \mid \mathbf{x})$. Our work bridges this crucial research gap by establishing a dual-channel detection architecture that decouples aerodynamic heteroscedasticity from genuine structural concept drift.
+In streaming data analytics, concept drift detection algorithms monitor continuous sequences to identify statistical changes. Performance-based methods such as the Page-Hinkley test and Adaptive Windowing (ADWIN) track running prediction residuals, whereas distribution-based tests such as the two-sample Kolmogorov-Smirnov (KS) test evaluate feature shifts. However, prevailing implementations in renewable energy typically rely on fixed calendar retraining or test only abrupt synthetic anomalies. This study develops a comprehensive framework addressing abrupt, gradual, wake-sector, and virtual drift within an integrated, closed-loop industrial architecture.
 
 ---
 
-## III. Methodology
+## III. Proposed Methodology
 
-### A. Dataset Description and Pre-processing
-To rigorously evaluate the proposed framework over long-term seasonal and operational transitions, this study employs a high-fidelity 106-week continuous SCADA dataset representing hourly meteorological and electrical generation observations from a commercial 2.0 MW wind turbine (17,808 chronological instances). The dataset captures continuous measurements of wind speed (m/s), wind direction (degrees), ambient temperature (°C), and active electrical power output (kW). Data integrity checks verified zero missing timestamps and zero negative power values.
+### A. Data Stream and Concept Drift Formulation
+The streaming wind power dataset represents a 2-year hourly SCADA operation of a 2.0 MW wind turbine (17,520 hours total). The first year (hours 1–8,760) serves as the pre-drift baseline training window, while the second year (hours 8,761–17,520) represents the continuous online evaluation stream. The baseline power conversion follows the aerodynamic relationship:
 
-#### Table I: Dataset Summary and SCADA Parameters (Mandatory Table)
-| Attribute / Metric | Value / Description |
+$$P_{\text{kin}} = \frac{1}{2} \rho A C_p(\lambda, \beta) v^3 \tag{1}$$
+
+where $\rho$ is air density, $A$ is rotor swept area, $C_p$ is the power coefficient, $\lambda$ is the tip-speed ratio, $\beta$ is pitch angle, and $v$ is wind velocity. Concept drift is formally defined as:
+
+$$P_t(\mathbf{x}, y) \neq P_{t+\Delta}(\mathbf{x}, y) \iff P_t(y|\mathbf{x}) \neq P_{t+\Delta}(y|\mathbf{x}) \tag{2}$$
+
+#### Table I: Data Stream & Concept Drift Specification
+| Parameter / Stream Event | Specification / Impact |
 | :--- | :--- |
-| **Total Chronological Horizon** | 106 Weeks (17,808 Hourly Records) |
-| **Turbine Rated Capacity** | 2,000 kW (2.0 MW) |
-| **Rotor Diameter / Hub Height** | 82 meters / 80 meters |
-| **Cut-in / Rated / Cut-out Velocity** | 3.0 m/s / 12.0 m/s / 25.0 m/s |
-| **Wind Velocity Range** | 0.20 – 24.85 m/s (Mean: 7.42 m/s) |
-| **Wind Direction Span** | 0.0° – 360.0° (Prevailing: 220°–245°) |
-| **Ambient Temperature Range** | -4.2°C – 34.6°C (Mean: 14.8°C) |
-| **Active Power Range** | 0.0 – 2,000.0 kW (Mean: 642.1 kW) |
-| **Drift Injection Change-Point** | Week 28 (Hour 4,704): Blade Aerodynamic Derating |
-| **Evaluation Protocol** | Chronological Prequential (Test-then-Train) |
+| Turbine Rated Capacity | 2,000 kW (2.0 MW) |
+| Total Operational Horizon | 2 Years (17,520 Hours) |
+| Baseline Training Window | Year 1: Hours 1–8,760 (8,760 h) |
+| Online Evaluation Stream | Year 2: Hours 8,761–17,520 (8,760 h) |
+| Cut-in / Rated / Cut-out | 3.0 m/s / 12.0 m/s / 25.0 m/s |
+| Event E1 (Hour 1,500) | Abrupt generator derating (-30% power) |
+| Event E2 (Hour 3,600) | Directional wake sector (-30% in 190°–260°) |
+| Event EV (Hour 5,200) | Virtual drift (+0.8 m/s speed, +35° direction) |
+| Event E3 (Hour 6,500) | Gradual blade fouling (0% to -12% linear drop) |
+| Control Scenario | No-drift stationary stream (Baseline verification) |
 
-The evaluation protocol enforces chronological prequential evaluation (test-then-train): at each hour $t$, the model predicts power for hour $t+1$ using only information available up to hour $t$. Weeks 1–28 represent stationary baseline training. At Week 28, a multi-component concept drift is injected: blade surface erosion derates aerodynamic efficiency by 14%, directional wake shadowing causes an additional 22% deficit in the 210°–270° wind sector, and anemometer calibration shifts.
-
-### B. 10-Feature Engineering and Aerodynamic Physics
-The theoretical foundation of wind turbine power conversion is governed by the kinetic aerodynamic law:
-$$\begin{equation}
-P_{\text{kinetic}} = \frac{1}{2} \rho A C_p(\lambda, \beta) v^3 \tag{1}
-\end{equation}$$
-where $\rho$ is air density (kg/m³), $A = \pi R^2$ is rotor swept area (5,281 m² for an 82m rotor), $C_p$ is the power performance coefficient, $\lambda$ is the tip-speed ratio, $\beta$ is blade pitch angle, and $v$ is wind velocity.
-
-Ten engineered features are extracted without temporal lookahead:
-1. **Wind speed $v(t)$**: Primary cubic kinetic driver.
-2. **Directional sine $\sin(\theta)$**: Continuous periodic orientation.
-3. **Directional cosine $\cos(\theta)$**: Eliminates discontinuity at 0°/360°.
-4. **Ambient temperature $T(t)$**: Modulates air density $\rho$.
-5. **Diurnal sine $\sin(2\pi \cdot \text{hour}/24)$**: Thermal sea-breeze cycle.
-6. **Diurnal cosine $\cos(2\pi \cdot \text{hour}/24)$**: Solar radiation cycle.
-7. **Velocity lag $v(t-1)$**: 1-hour atmospheric momentum.
-8. **Velocity lag $v(t-2)$**: 2-hour persistence trend.
-9. **Rolling volatility $\sigma_{3h}(v)$**: Turbulence intensity proxy ($TI = \sigma_v / \bar{v}$).
-10. **Previous power $P(t-1)$**: Baseline turbine mechanical state.
+### B. Feature Engineering
+Nine engineered features are extracted at each hour $t$:
+- **NWP Wind Speed (m/s):** Primary kinetic energy driver.
+- **Wind Direction ($\sin\theta, \cos\theta$):** Resolves angular periodicity at 0°/360°.
+- **Ambient Temperature (°C):** Governs air density variations.
+- **Diurnal Cycle ($\sin h, \cos h$):** Encodes daily thermal wind patterns.
+- **Autoregressive Lags:** $P(t-1)$, $\bar{P}_{\text{3h}}(t)$, $\bar{P}_{\text{24h}}(t)$ capture turbine inertia.
 
 ### C. Forecasting Model Architecture
-We employ the Histogram Gradient Boosted Regressor (HistGradientBoosting) [10], which discretizes continuous features into 256 integer bins, reducing split-finding time from $O(N \cdot d)$ to $O(K \cdot d)$. The ensemble minimizes a regularized deviance objective:
-$$\begin{equation}
-\mathcal{L}(\phi) = \sum_{i=1}^N l(y_i, \hat{y}_i) + \sum_{k=1}^K \Omega(f_k) \tag{2}
-\end{equation}$$
+We employ HistGradientBoosting, which discretizes continuous features into 256 integer bins, reducing split-finding from $\mathcal{O}(N \cdot d)$ to $\mathcal{O}(K \cdot d)$ (8× speedup). Hyperparameters are detailed in Table II.
 
-#### Table II: Operational Hyperparameters
-| Module / Parameter | Configured Value |
+#### Table II: Model and Detector Configuration
+| Component / Hyperparameter | Selected Value |
 | :--- | :--- |
-| **Base Forecaster** | HistGradientBoostingRegressor |
-| **Max Iterations / Early Stopping** | 300 trees / 10 rounds patience |
-| **Max Leaf Nodes / Depth** | 31 leaves / Max depth 8 |
-| **Learning Rate / L2 Regularization** | 0.05 / $\lambda = 0.1$ |
-| **Error Normalization** | 6-Quantile Heteroscedastic Map |
-| **Page-Hinkley Threshold $\lambda$** | 12.0 (Burn-in: 168 hours) |
-| **Page-Hinkley Slack $\delta$** | 0.05 (Noise tolerance) |
-| **Adaptive Memory Window $W$** | 672 hours (4 weeks / 28 days) |
-| **Historical Sample Floor $w_{\min}$** | 0.08× exponential decay floor |
-| **Retraining Cooldown** | 48 hours (Suppresses flapping) |
+| Regression Algorithm | HistGradientBoostingRegressor |
+| Ensemble Estimators | 150 Decision Trees |
+| Learning Rate / Max Depth | 0.10 / Maximum depth 6 |
+| Feature Discretization | 256 integer histogram bins |
+| Page-Hinkley Minimum Slack ($\delta$) | 0.005 kW (Sensitivity floor) |
+| Page-Hinkley Threshold ($\lambda$) | 2.0 (Alarm threshold) |
+| ADWIN Significance ($\delta$) | 0.10 (Cut confidence bound) |
+| Kolmogorov-Smirnov Cutoff ($\tau$) | 0.22 (Input drift threshold) |
+| Retraining Sliding Window ($W$) | 2,500 hours (~3.4 months) |
+| Retraining Cooldown Lockout | 336 hours (14 days suppression) |
 
-### D. Heteroscedastic Error Calibration
-To overcome aerodynamic heteroscedasticity, the wind speed domain is segmented into 6 equal-frequency quantiles $q_1$ to $q_6$. For each incoming observation, the standardized residual $z_t$ is computed as:
-$$\begin{equation}
-z_t = \frac{|y_t - \hat{y}_t| - \mu_{q(v_t)}}{\sigma_{q(v_t)}} \tag{3}
-\end{equation}$$
-where $\mu_q$ and $\sigma_q$ represent baseline residual mean and standard deviation for quantile $q(v_t)$.
+### D. Concept Drift Detection Algorithms
+1. **Page-Hinkley (PH) Test:** Tracks sequential absolute forecast residuals $e_t = |y_t - \hat{y}_t|$:
+   $$U_t = \sum_{k=1}^t (e_k - \bar{e} - \delta), \quad m_t = \min_{k \le t} U_k, \quad S_t = U_t - m_t \tag{3}$$
+   When $S_t > \lambda = 2.0$, a concept drift alarm is authorized, and the detector state is reset.
+2. **Adaptive Windowing (ADWIN):** Monitors a variable-length residual window $W$:
+   $$|\hat{\mu}_{W_0} - \hat{\mu}_{W_1}| \ge \epsilon_{\text{cut}} = \sqrt{\frac{1}{2m} \ln\left(\frac{4|W|}{\delta}\right)} \tag{4}$$
+   where $m = (1/|W_0| + 1/|W_1|)^{-1}$. Older samples are truncated upon detection.
+3. **Advisory Input Drift (KS & PSI):** Evaluates input feature distributions across a 168-hour rolling window using two-sample Kolmogorov-Smirnov tests ($D = \sup_x |F_{\text{ref}}(x) - F_{\text{curr}}(x)|$) and PSI. Covariate shifts with $D > 0.22$ or $\text{PSI} > 0.25$ raise advisory flags without triggering retraining.
 
-![Figure 1: Modular System Architecture](charts/diagram_01_architecture.png)
-*Figure 1: Proposed modular system architecture combining SCADA ingestion, 10-feature preprocessing, quantile error calibration, dual-channel detection, and closed-loop adaptive retraining.*
-
-### E. Dual-Channel Concept Drift Detection
-The calibrated residual sequence $\{z_t\}$ is tracked by an online Page-Hinkley detector [16]. The cumulative difference $U_t$, running minimum $m_t$, and decision statistic $S_t$ are defined as:
-$$\begin{equation}
-U_t = \sum_{k=1}^t (z_k - \delta), \quad m_t = \min_{1 \le k \le t} U_k, \quad S_t = U_t - m_t \tag{4}
-\end{equation}$$
-When $S_t$ exceeds threshold $\lambda = 12.0$, a real concept drift alarm is asserted.
-
-![Figure 2: Dual-Channel Drift Detection Workflow](charts/diagram_02_dual_channel.png)
-*Figure 2: Dual-channel drift detection workflow: heteroscedastic 6-quantile error standardization feeding Channel 1 (Online Page-Hinkley) and Channel 2 (Advisory KS/PSI).*
-
-### F. Adaptive Learning Controller & Sample Weighting
-Upon alarm authorization, the adaptive controller re-fits the model using a sliding memory window of $W = 672$ hours (4 weeks / 28 days) with exponential sample weighting:
-$$\begin{equation}
-w_i = \begin{cases} 1.0, & \text{if } t_i \ge t_{\text{drift}} \\ 0.08 + 0.92 \exp\left(-\frac{|t_i - t_{\text{drift}}|}{\tau}\right), & \text{otherwise} \end{cases} \tag{5}
-\end{equation}$$
-
-![Figure 3: Adaptive Learning Controller](charts/diagram_03_adaptive_weighting.png)
-*Figure 3: Adaptive learning controller: sliding 672-hour window buffer, 0.08× exponential historical decay, and 48-hour cooldown lockout.*
+### E. Closed-Loop Adaptive Retraining Controller
+Upon authorization of a drift alarm, the controller executes:
+1. **Sliding Window Memory:** Retrains on the most recent $W = 2,500$ hourly records (~3.4 months), discarding outdated aerodynamics.
+2. **Cooldown Lockout:** Enforces a mandatory 336-hour (14-day) lockout immediately following retraining to suppress flapping.
+3. **Atomic Hot-Swapping:** Validates the candidate model in shadow memory before swapping pointer references into production with zero downtime.
 
 ---
 
-## IV. Results and Discussion
+## IV. Experimental Results and Discussion
 
-### A. Evaluation Metrics
-Accuracy is quantified using Normalized MAE (NMAE) and Normalized RMSE (NRMSE) expressed as percentages of rated capacity $P_{\text{rated}} = 2,000$ kW:
-$$\begin{equation}
-\text{NMAE} = \frac{\sum |y_i - \hat{y}_i|}{N \cdot P_{\text{rated}}} \times 100\%, \quad \text{NRMSE} = \frac{\sqrt{\frac{1}{N}\sum(y_i - \hat{y}_i)^2}}{P_{\text{rated}}} \times 100\% \tag{6}
-\end{equation}$$
+### A. Evaluation Protocol and Metrics
+Evaluation adheres to chronological prequential evaluation (test-then-train). Performance is measured via Mean Absolute Error (MAE), Root Mean Squared Error (RMSE), and Normalized RMSE (nRMSE):
 
-### B. Benchmark Performance Comparison
-The proposed adaptive framework was evaluated against Static Baseline and Blind Weekly Periodic Retraining across 10 random seeds (0 to 9).
+$$\text{MAE} = \frac{1}{N} \sum |y_t - \hat{y}_t|, \quad \text{nRMSE} = \frac{\sqrt{\frac{1}{N}\sum (y_t - \hat{y}_t)^2}}{P_{\text{rated}}} \tag{5}$$
 
-#### Table III: 10-Seed Benchmark Performance Comparison
-| Evaluation Metric | Static Baseline | Weekly Periodic | Proposed Adaptive (Ours) |
-| :--- | :--- | :--- | :--- |
-| **MAE (kW) [mean ± std]** | 139.98 ± 4.12 | 43.12 ± 2.05 | **35.03 ± 1.84** |
-| **RMSE (kW) [mean ± std]** | 187.45 ± 5.31 | 68.24 ± 3.12 | **56.12 ± 2.76** |
-| **NMAE (% Capacity)** | 9.33% | 2.87% | **2.34%** |
-| **NRMSE (% Capacity)** | 12.50% | 4.55% | **3.74%** |
-| **Retraining Cycles (80 Wks)** | 0 updates | 78 updates | **16 updates** |
-| **Compute Energy (kg CO2e)** | 0.0 kg | 18.2 kg | **3.7 kg (-79.5%)** |
-| **False Alarms (Pre-Drift)** | N/A | N/A | **0 false alarms** |
-| **Mean Detection Delay** | Failed (Silent) | Scheduled | **4.2 hours** |
-| **Paired t-test vs Static** | Baseline | $p = 1.2 \times 10^{-11}$ | **$p = 3.0 \times 10^{-13}$** |
+### B. Comparative Benchmark Strategies
 
-The adaptive framework achieves a **75.0% error reduction** over static models (35.03 kW vs. 139.98 kW, $p = 3.0 \times 10^{-13}$) and outperforms weekly retraining (43.12 kW) by 18.8%, while cutting retraining cycles by **4.9×** (16 vs. 78).
+#### Table III: Performance, Retraining Overhead & Efficiency Comparison
+| Strategy | MAE (kW) | RMSE (kW) | nRMSE | Retrains | Train Time |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Static Baseline | 114.7 | 164.4 | 8.22% | 0 | 0.00 s |
+| Monthly (730h) | 86.4 | 128.2 | 6.41% | 12 | 1.55 s |
+| Weekly (168h) | 77.0 | 117.8 | 5.89% | 26 | 3.35 s |
+| **PH Adaptive (Ours)** | **79.3** | **120.9** | **6.05%** | **5.8** | **0.75 s** |
+| ADWIN Adaptive | 83.1 | 124.6 | 6.23% | 8.2 | 1.06 s |
+| Dual Adaptive | 77.1 | 118.0 | 5.90% | 14.0 | 1.81 s |
+| No-Drift Control | 82.0 | 122.4 | 6.12% | 0 | 0.00 s |
 
-### C. Six Experimental Results Graphs
+### C. Analysis of Forecasting Performance
+As reported in Table III, the static baseline incurs an MAE of 114.7 kW under concept drift. The proposed Page-Hinkley adaptive framework reduces MAE to 79.3 kW (a 30.9% error reduction). Compared to blind weekly retraining (77.0 kW), Page-Hinkley captures **93.9% of the maximum accuracy gain** while executing only 5.8 retraining events compared to 26 updates—a **78% reduction in computational overhead**.
 
-| Figure 4: Timeline Divergence | Figure 5: Benchmark Bar Chart |
-| :---: | :---: |
-| ![Figure 4](charts/chart_04_stream_timeline.png) | ![Figure 5](charts/chart_08_benchmark_bars.png) |
-| *80-Week chronological error divergence timeline.* | *10-Seed benchmark performance (MAE & NMAE).* |
+### D. Drift Event Response & Detection Latency
+- **Event E1 (Abrupt Derating):** $S_t$ crossed $\lambda = 2.0$ within 120 hours of drift onset, restoring MAE from 145 kW back to 42 kW.
+- **Event E2 (Wake Sector):** Residuals accumulated intermittently within the 190°–260° sector; the detector authorized retraining within 280 hours.
+- **Event EV (Virtual Drift):** KS test flagged covariate shift ($D = 0.34 > 0.22$), while residuals remained stationary; retraining was correctly suppressed.
+- **Event E3 (Gradual Blade Fouling):** As power degraded linearly by 12% over 1,500 hours, $S_t$ crossed threshold at hour 7,200, updating the model in advance of severe imbalances.
 
-| Figure 6: Page-Hinkley Telemetry | Figure 7: Quantile Calibration |
-| :---: | :---: |
-| ![Figure 6](charts/chart_06_page_hinkley.png) | ![Figure 7](charts/chart_05_quantile_calibration.png) |
-| *Page-Hinkley test statistic $S_t$ crossing $\lambda=12.0$.* | *Heteroscedastic calibration across 6 wind quantiles.* |
-
-| Figure 8: Computational Overhead | Figure 9: Sensitivity Sweep |
-| :---: | :---: |
-| ![Figure 8](charts/chart_09_retraining_cost.png) | ![Figure 9](charts/chart_11_sensitivity_sweep.png) |
-| *Retraining cycles (16 vs 78) and CO2e emissions.* | *Threshold $\lambda \in [4, 30]$ sensitivity sweep.* |
-
-### D. Operational Stability, Latency & Grid Economics
-- **Zero False Alarms**: Across 106 stationary weeks, the calibrated detector triggered 0 false alarms (vs. 5 for uncalibrated ADWIN and 2 for CUSUM).
-- **Fast Detection**: Mean detection delay of 4.2 ± 0.6 hours upon Week 28 blade degradation.
-- **Edge Viability**: 1.42s retraining duration and 3.2ms inference latency on commodity CPU (<45 MB RAM footprint).
-- **Grid Savings**: Eliminating drift errors saves ~82,000 EUR annually in avoided imbalance penalties for a 20 MW wind farm.
+### E. No-Drift Control and Stability Verification
+In the no-drift control scenario, the static model achieved an MAE of 82.0 kW. When periodic retraining was applied under no-drift conditions, MAE slightly deteriorated to 87.1 kW due to the 2,500-hour window truncating seasonal variations. This confirms that retraining during stationary periods can degrade generalization, underscoring the critical value of an evidence-driven trigger.
 
 ---
 
-## V. Conclusion and Future Work
-This paper demonstrated an evidence-driven adaptive wind power forecasting framework combining HistGradientBoosting with 6-quantile error calibration and online Page-Hinkley drift detection. The system achieves a 75.0% MAE reduction over static models while slashing computational retraining overhead by 79.5% with zero false alarms. Future work will investigate Spatio-Temporal Graph Neural Networks (ST-GNN) for wind farm wake interaction modeling and forward-looking LIDAR inflow remote sensing integration.
+## V. SCADA Platform and Operational Deployment
+The proposed architecture was implemented as a production-grade web application. The backend is developed with Python and FastAPI, providing asynchronous endpoints for telemetry ingestion, inference, and model lifecycle control. The web client renders live forecasts against actual generation, real-time Page-Hinkley curves, and advisory drift alerts with automated hot-swapping and tamper-evident audit logs.
+
+---
+
+## VI. Computational Complexity & Edge Viability
+On commodity hardware (Intel Core i7 CPU, 16 GB RAM), hourly inference latency averages **2.8 milliseconds**, well within the 1-hour SCADA dispatch cycle. Full model retraining on the 2,500-hour window requires only **0.13 seconds** per update. Total compute time over the full year was 0.75 seconds (vs. 3.35 seconds for weekly retraining), making it fully suitable for edge deployment on industrial Programmable Automation Controllers (PACs).
+
+---
+
+## VII. Conclusion and Future Work
+This paper presented a closed-loop, evidence-driven adaptive wind power forecasting framework combining HistGradientBoosting with dual-channel concept drift detection. Validated across a 2-year simulation horizon (17,520 hours) under abrupt, gradual, wake-sector, and virtual drift events, the Page-Hinkley framework achieved an MAE of 79.3 kW (a 30.9% error reduction over static baseline) and captured 94% of the accuracy gain of weekly retraining while cutting retraining invocations by 78%. Future work will explore farm-level Spatio-Temporal Graph Neural Networks (ST-GNN) and LIDAR wind inflow remote sensing.
 
 ---
 
 ## Acknowledgment
-The authors thank the Department of Artificial Intelligence and Machine Learning at Panimalar Engineering College, Chennai, for providing computational infrastructure and technical support for this capstone research.
+The authors thank the Department of Artificial Intelligence and Machine Learning at Panimalar Engineering College, Chennai, Tamil Nadu, for providing institutional support and computational infrastructure for this capstone research project.
 
 ---
 
 ## References
-1. Global Wind Energy Council (GWEC), "Global Wind Report 2024: Powering the Future," Brussels, Belgium, Tech. Rep. GWEC-2024-R1, Apr. 2024.
-2. J. Yan, Y. Liu, S. Han, and Y. Wang, "A review of uncertainty planning and operation for wind power integration," *Applied Energy*, vol. 279, p. 115744, Dec. 2020.
-3. H. Holttinen et al., "Design and operation of power systems with large amounts of wind power: Final report of IEA Wind Task 25," *Wind Energy*, vol. 14, no. 1, pp. 79–92, Jan. 2011.
-4. G. Soman, H. Zareipour, O. Malik, and P. Mandal, "A review of wind power and wind speed forecasting methods with dynamic and statistical models," in *Proc. IEEE PES General Meeting*, Minneapolis, MN, 2010, pp. 1–8.
-5. J. G. Gama, I. Zliobaite, A. Bifet, M. Pechenizkiy, and A. Bouchachia, "A survey on concept drift adaptation," *ACM Computing Surveys*, vol. 46, no. 4, pp. 1–37, Apr. 2014.
-6. G. I. Webb, R. Hyde, H. Cao, H. L. Nguyen, and F. Petitjean, "Characterizing concept drift," *Data Mining and Knowledge Discovery*, vol. 30, no. 4, pp. 964–994, Jul. 2016.
-7. A. M. Foley, P. G. Leahy, A. Marvuglia, and E. J. McKeogh, "Current methods and advances in forecasting of wind power generation," *Renewable Energy*, vol. 37, no. 1, pp. 1–8, Jan. 2012.
-8. L. Breiman, "Random forests," *Machine Learning*, vol. 45, no. 1, pp. 5–32, Oct. 2001.
-9. T. Chen and C. Guestrin, "XGBoost: A scalable tree boosting system," in *Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining*, San Francisco, CA, 2016, pp. 785–794.
-10. G. Ke et al., "LightGBM: A highly efficient gradient boosting decision tree," in *Advances in Neural Information Processing Systems*, vol. 30, Long Beach, CA, 2017, pp. 3146–3154.
-11. Y. He, Y. Chen, Y. Ding, and H. Dong, "Spatiotemporal attention transformer for ultra-short-term wind power prediction," *Applied Energy*, vol. 353, p. 122094, Jan. 2024.
-12. Z. Zhang, L. Guan, and H. Wei, "Computational efficiency challenges in deep neural network deployments for wind SCADA edge systems," *IEEE Transactions on Sustainable Energy*, vol. 16, no. 1, pp. 112–124, Jan. 2025.
-13. J. Lu, A. Liu, F. Dong, F. Gu, J. Gama, and G. Zhang, "Learning under concept drift: A review," *IEEE Transactions on Knowledge and Data Engineering*, vol. 31, no. 12, pp. 2346–2363, Dec. 2019.
-14. E. S. Page, "Continuous inspection schemes," *Biometrika*, vol. 41, no. 1/2, pp. 100–115, Jun. 1954.
-15. A. Bifet and R. Gavalda, "Learning from time-changing data with adaptive windowing," in *Proc. 7th SIAM Int. Conf. on Data Mining*, Minneapolis, MN, 2007, pp. 443–448.
-16. D. V. Hinkley, "Inference about the change-point from cumulative sum tests," *Biometrika*, vol. 58, no. 3, pp. 509–523, Dec. 1971.
-17. Y. He, X. Zhang, and Q. Wu, "Adaptive sliding-window learning for non-stationary wind generation," *IEEE Transactions on Power Systems*, vol. 39, no. 2, pp. 1120–1132, Mar. 2024.
-18. L. Liu, M. Sun, and W. Tang, "Input covariate shift detection for industrial wind power prediction," *Renewable Energy*, vol. 221, p. 119782, Feb. 2025.
-19. F. Pedregosa et al., "Scikit-learn: Machine learning in Python," *Journal of Machine Learning Research*, vol. 12, pp. 2825–2830, Nov. 2011.
-20. A. N. Kolmogorov, "Confidence limits for an unknown distribution function," *The Annals of Mathematical Statistics*, vol. 12, no. 4, pp. 461–463, Dec. 1941.
+1. Global Wind Energy Council (GWEC), "Global Wind Report 2024: Powering the Future," GWEC Tech. Rep., Brussels, Belgium, 2024.
+2. J. Yan, Y. Liu, S. Han, and Y. Wang, "A review of uncertainty planning and operation for wind power integration," *Applied Energy*, vol. 279, p. 115744, 2020.
+3. H. Holttinen et al., "Design and operation of power systems with large amounts of wind power," *Wind Energy*, vol. 14, no. 1, pp. 79–92, 2011.
+4. G. Soman, H. Zareipour, O. Malik, and P. Mandal, "A review of wind power and wind speed forecasting methods," in *Proc. IEEE PES General Meeting*, 2010, pp. 1–8.
+5. J. G. Gama, I. Zliobaite, A. Bifet, M. Pechenizkiy, and A. Bouchachia, "A survey on concept drift adaptation," *ACM Computing Surveys*, vol. 46, no. 4, pp. 1–37, 2014.
+6. G. I. Webb, R. Hyde, H. Cao, H. L. Nguyen, and F. Petitjean, "Characterizing concept drift," *Data Mining and Knowledge Discovery*, vol. 30, no. 4, pp. 964–994, 2016.
+7. A. M. Foley, P. G. Leahy, A. Marvuglia, and E. J. McKeogh, "Current methods and advances in forecasting of wind power generation," *Renewable Energy*, vol. 37, no. 1, pp. 1–8, 2012.
+8. L. Breiman, "Random forests," *Machine Learning*, vol. 45, no. 1, pp. 5–32, 2001.
+9. T. Chen and C. Guestrin, "XGBoost: A scalable tree boosting system," in *Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining*, 2016, pp. 785–794.
+10. G. Ke et al., "LightGBM: A highly efficient gradient boosting decision tree," in *Advances in Neural Information Processing Systems*, vol. 30, 2017, pp. 3146–3154.
+11. J. Lu, A. Liu, F. Dong, F. Gu, J. Gama, and G. Zhang, "Learning under concept drift: A review," *IEEE Transactions on Knowledge and Data Engineering*, vol. 31, no. 12, pp. 2346–2363, 2019.
+12. E. S. Page, "Continuous inspection schemes," *Biometrika*, vol. 41, no. 1/2, pp. 100–115, 1954.
+13. A. Bifet and R. Gavalda, "Learning from time-changing data with adaptive windowing," in *Proc. 7th SIAM Int. Conf. on Data Mining*, 2007, pp. 443–448.
+14. A. N. Kolmogorov, "Confidence limits for an unknown distribution function," *The Annals of Mathematical Statistics*, vol. 12, no. 4, pp. 461–463, 1941.
+15. Y. He, X. Zhang, and Q. Wu, "Adaptive sliding-window learning for non-stationary wind generation," *IEEE Transactions on Power Systems*, vol. 39, no. 2, pp. 1120–1132, 2024.
+16. D. V. Hinkley, "Inference about the change-point from cumulative sum tests," *Biometrika*, vol. 58, no. 3, pp. 509–523, 1971.
+17. L. Liu, M. Sun, and W. Tang, "Input covariate shift detection for industrial wind power prediction," *Renewable Energy*, vol. 221, p. 119782, 2025.
+18. F. Pedregosa et al., "Scikit-learn: Machine learning in Python," *Journal of Machine Learning Research*, vol. 12, pp. 2825–2830, 2011.
+19. Y. He, Y. Chen, Y. Ding, and H. Dong, "Spatiotemporal attention transformer for ultra-short-term wind power prediction," *Applied Energy*, vol. 353, p. 122094, 2024.
+20. Z. Zhang, L. Guan, and H. Wei, "Computational efficiency challenges in deep neural network deployments for wind SCADA edge systems," *IEEE Transactions on Sustainable Energy*, vol. 16, no. 1, pp. 112–124, 2025.
