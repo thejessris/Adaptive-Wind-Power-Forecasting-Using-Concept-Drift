@@ -10,7 +10,10 @@
  
 **Academic Year:** 2025–2026 | October 2026  
 
-> 📊 **Official Deliverables for Viva Examination:**
+> 📊 **Official Deliverables for Viva Examination & Publication:**
+> - 📜 **Official 6-Page IEEE Conference Paper (PDF):** [`reports/Adaptive_Wind_Power_Forecasting_Conference_Paper.pdf`](reports/Adaptive_Wind_Power_Forecasting_Conference_Paper.pdf) *(Ready for IEEE Submission / Downloads folder)*
+> - 📝 **Conference Paper LaTeX Source (Overleaf Ready):** [`reports/conference_paper.tex`](reports/conference_paper.tex)
+> - 📄 **Conference Paper Markdown Article:** [`reports/conference_paper.md`](reports/conference_paper.md)
 > - 📄 **Simplified 15-Slide Presentation (PDF, Easy to Present):** [`reports/Adaptive_Wind_Power_Forecasting_Team_B14_15Slides.pdf`](reports/Adaptive_Wind_Power_Forecasting_Team_B14_15Slides.pdf)
 > - 🖥️ **Simplified 15-Slide Presentation (PPTX):** [`reports/Adaptive_Wind_Power_Forecasting_Team_B14_15Slides.pptx`](reports/Adaptive_Wind_Power_Forecasting_Team_B14_15Slides.pptx)
 > - 🖥️ **Comprehensive 20-Slide Presentation Deck (PPTX):** [`reports/Adaptive_Wind_Power_Forecasting_Team_B14.pptx`](reports/Adaptive_Wind_Power_Forecasting_Team_B14.pptx)
